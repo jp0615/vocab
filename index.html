@@ -281,7 +281,7 @@ function load(){try{D=JSON.parse(localStorage.getItem(KEY))||blank()}catch(e){D=
   D.weeks=D.weeks||[];D.stats=D.stats||{};D.stars=D.stars||0;D.shop=shNorm(D.shop);migrateEx()}
 /* 舊資料（還沒有例句欄位）自動帶入內建例句；家長刪掉的（空字串）不會再自動補 */
 function migrateEx(){var n=0;D.weeks.forEach(function(wk){(wk.words||[]).forEach(function(w){if(w&&w.en&&w.ex===undefined){if(fillEx(w))n++;else{w.ex='';w.exZh='';w.exForm=''}}})});if(n)try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){}}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){toast('儲存失敗，請檢查儲存空間')}}
+function save(skipPrev){try{if(!skipPrev){var prev=JSON.parse(localStorage.getItem(KEY)||'null');if(prev&&prev.shop)D.shop=shMerge(D.shop,{o:D.shop.o,p:prev.shop.p,clr:prev.shop.clr})}localStorage.setItem(KEY,JSON.stringify(D))}catch(e){toast('儲存失敗，請檢查儲存空間')}}
 function allWords(){var r=[];D.weeks.forEach(function(w){w.words.forEach(function(x){r.push(x)})});return r}
 function findWeek(id){return D.weeks.filter(function(w){return w.id===id})[0]}
 function rec(id,ok,k){try{gPre(id)}catch(e){}var s=D.stats[id]||(D.stats[id]={c:0,w:0});ok?s.c++:s.w++;s.ls=Date.now();k=(ok&&k>1)?k:1;if(k>1)s.x=(s.x||0)+k-1;s.h=String(s.h||'').concat(new Array(k+1).join(ok?'1':'0')).slice(-4);try{var fr=ok?fkOk(vfL(),id):(fkMiss(vfL(),id),0);if(G&&G.fix&&G.fres&&!(id in G.fres))G.fres[id]=ok?(fr===1?1:2):0}catch(e){}save();if(!(G&&G.fix))spLog(ok,k);try{gPost(id,ok)}catch(e){}}
@@ -866,13 +866,15 @@ SHOP.sort(function(a,b){return a.p-b.p});
 var SH_SLOTS=12;
 /* ---- ⭐ 星星小舖共用核心（三個 App 同一份）：D.stars 永遠是「總共拿過」的星星，買東西不會扣它；
    可用星星＝總共拿過－買過的東西加起來的價錢（k:1＝重設前就買好、已經付清的，不再算）。
-   合併匯入：買過的東西取聯集，可用星星重新算，不會因為匯入變多；擺設用本機的（本機沒擺才用匯入的） ---- */
+   合併匯入：買過的東西取聯集，可用星星重新算，不會因為匯入變多；擺設兩邊都留下非空的那份，空的不會蓋掉已擺好的（除非這台剛自己收光） ---- */
 var SHI={};SHOP.forEach(function(it){SHI[it.id]=it});
 function shPClean(p,o){var r={},used={};if(!p||typeof p!=='object')return r;
   Object.keys(p).forEach(function(k){var id=p[k];if(typeof id!=='string'||!o[id]||used[id]||!shSlotOk(k,id))return;used[id]=1;r[k]=id});return r}
 function shNorm(s){var r={o:{},p:{}};if(!s||typeof s!=='object')return r;var o=(s.o&&typeof s.o==='object')?s.o:{};
   Object.keys(o).forEach(function(id){if(!SHI.hasOwnProperty(id))return;var x=o[id]||{},t=Math.max(1,Math.floor(+x.t||0)||1);r.o[id]=x.k?{t:t,k:1}:{t:t}});
-  r.p=shPClean(s.p,r.o);return r}
+  r.p=shPClean(s.p,r.o);if(+s.clr&&!Object.keys(r.p).length)r.clr=Math.max(1,Math.floor(+s.clr));return r}
+function shPCount(p){return p&&typeof p==='object'?Object.keys(p).length:0}
+function shPickP(a,b){var na=shPCount(a.p),nb=shPCount(b.p);if(na)return a.p;if(nb&&!a.clr)return b.p;return a.p}
 function shSpent(s){s=s||D.shop;var n=0;for(var id in s.o)if(!s.o[id].k)n+=SHI[id].p;return n}
 function shBal(){return Math.max(0,(+D.stars||0)-shSpent())}
 function shOwn(id){return !!(D.shop&&D.shop.o[id])}
@@ -882,7 +884,7 @@ function shBuy(id){if(!shCan(id))return false;D.shop.o[id]={t:Date.now()};save()
 function shPaid(){for(var id in D.shop.o)D.shop.o[id].k=1}
 function shMerge(a,b){a=shNorm(a);b=shNorm(b);var o={},id;for(id in a.o)o[id]=a.o[id];
   for(id in b.o){var x=b.o[id],y=o[id];o[id]=!y?x:(x.k&&y.k?{t:Math.min(x.t,y.t),k:1}:{t:Math.min(x.t,y.t)})}
-  return {o:o,p:shPClean(Object.keys(a.p).length?a.p:b.p,o)}}
+  var r={o:o,p:shPClean(shPickP(a,b),o)};if(a.clr&&!shPCount(r.p))r.clr=a.clr;return r}
 /* ---- 星星小舖核心結束 ---- */
 
 function shUnl(it){if(!it.u)return true;gLoad();return Math.max(GS.vb,gBloomN())>=it.u}
@@ -953,9 +955,9 @@ function shAct(a,el){var id=el.getAttribute('data-id'),k=el.getAttribute('data-k
     if(shBuy(id)){SHPICK=id;sndWin();confetti(80);toast('買到「'+SHI[id].n+'」了！點上面的空位擺上去吧');shopView();window.scrollTo(0,0)}else{toast('星星還不夠喔');shopView()}return}
   SHASK=null;
   if(a==='shpick'){SHPICK=SHPICK===id?null:id;sndTap();shopView();if(SHPICK)window.scrollTo(0,0);return}
-  if(a==='shrm'){if(D.shop.p[k]){delete D.shop.p[k];save();sndTap()}SHPICK=null;shopView();return}
+  if(a==='shrm'){if(D.shop.p[k]){delete D.shop.p[k];if(!shPCount(D.shop.p))D.shop.clr=Date.now();save();sndTap()}SHPICK=null;shopView();return}
   if(a==='shslot'){if(!SHPICK){if(!D.shop.p[k])toast(shNOwn()?'先在下面點「📍 擺到島上」，再點這個空位':'先用星星買一個小擺設吧！');return}
-    var old=shSlotOf(SHPICK);if(old!==null)delete D.shop.p[old];D.shop.p[k]=SHPICK;SHPICK=null;save();sndOk();shopView()}}
+    var old=shSlotOf(SHPICK);if(old!==null)delete D.shop.p[old];D.shop.p[k]=SHPICK;delete D.shop.clr;SHPICK=null;save();sndOk();shopView()}}
 /* ---------- 🎤 唸唸看：唸單字給 App 聽 ----------
    只會加一點星星（每個字每天第一次唸對 ⭐1，每天最多 SK_CAP 顆）；不寫入答題紀錄、不影響Ante島。
    錄音只放在這台裝置的記憶體裡，這一輪結束就丟掉，不會上傳。 */
@@ -1399,7 +1401,7 @@ function doImport(txt,mode,q){
   if(o.qv&&typeof o.qv==='object'){try{var cq={};if(mode!=='replace'){cq=JSON.parse(localStorage.getItem(QV_KEY))||{}}
     var q={k:Math.max(+cq.k||0,+o.qv.k||0),last:(+o.qv.at||0)>=(+cq.at||0)?o.qv.last:cq.last,at:Math.max(+cq.at||0,+o.qv.at||0)};localStorage.setItem(QV_KEY,JSON.stringify(q))}catch(e){}}
   if(!scopeOk(lastScope))lastScope='mixrev';
-  D.fix=fkClean(D.fix);D.sfix=fkClean(D.sfix);(function(){var a=snSt(),k,c;for(k in a){c=cleanStat(a[k]);if(c)a[k]=c;else delete a[k]}})();D.shop=shNorm(D.shop);SHPICK=null;SHASK=null;migrateEx();save();try{vfSeed()}catch(e){}try{gImport(o.garden,mode)}catch(e){}if(q)return true;go('home');
+  D.fix=fkClean(D.fix);D.sfix=fkClean(D.sfix);(function(){var a=snSt(),k,c;for(k in a){c=cleanStat(a[k]);if(c)a[k]=c;else delete a[k]}})();D.shop=shNorm(D.shop);SHPICK=null;SHASK=null;migrateEx();save(mode==='replace'?1:0);try{vfSeed()}catch(e){}try{gImport(o.garden,mode)}catch(e){}if(q)return true;go('home');
   var nst=Object.keys(st).length;
   notice((mode==='replace'?'✅ 已取代成匯入的資料':'✅ 合併匯入完成')+'\n已匯入 '+nWords+' 個單字'+(mode==='replace'?'':'（新增 '+added+' 個）')+'、'+nst+' 個字的答題紀錄\n'+(hasStars?'⭐ 星星：現在共 '+D.stars+' 顆':'⭐ 這份代碼是舊版的，裡面沒有星星；星星維持 '+D.stars+' 顆'));
   toast(hasStars?'已匯入 '+nWords+' 個單字、⭐ '+D.stars+' 顆星星':'已匯入 '+nWords+' 個單字');
@@ -1964,7 +1966,7 @@ document.addEventListener('click',function(e){
       if(x.id===el.dataset.id){var en=prompt('英文',x.en);if(en===null)return;var zh=prompt('中文意思（可留白）',x.zh||'');var em=prompt('emoji（可留白）',x.emoji||'');
         var nz=(zh||'').trim(),ne=(em||'').trim();if(x.auto){if(nz!==(x.zh||''))delete x.auto.zh;if(ne!==(x.emoji||''))delete x.auto.emoji}
         if(en.trim())x.en=en.trim();x.zh=nz;x.emoji=ne;if(hasEx(x))x.exForm=findForm(x.ex,x.en);save()}})});parent();break;
-    case 'resetstats':if(confirm('確定清除答題紀錄與星星？（Ante島的花也會重新從種子開始，星星小舖買的東西也會清空）')){D.stats={};D.stars=0;D.fix={};D.fixv=1;D.sst={};D.sfix={};SN=null;D.shop=shNorm(null);SHPICK=null;SHASK=null;save();try{gReset()}catch(e){}BX.reset();parent()}break;
+    case 'resetstats':if(confirm('確定清除答題紀錄與星星？（Ante島的花也會重新從種子開始，星星小舖買的東西也會清空）')){D.stats={};D.stars=0;D.fix={};D.fixv=1;D.sst={};D.sfix={};SN=null;D.shop=shNorm(null);SHPICK=null;SHASK=null;save(1);try{gReset()}catch(e){}BX.reset();parent()}break;
     case 'exportfile':{
       var blob=new Blob([exportText()],{type:'application/json'}),u=URL.createObjectURL(blob),l=document.createElement('a');
       l.href=u;l.download='vocab-'+new Date().toISOString().slice(0,10)+'.json';document.body.appendChild(l);l.click();l.remove();
@@ -2103,6 +2105,7 @@ var BX=(function(){
         re=true}
       else if(cp&&!rp&&(!le||cp.e===le)){e=cp.e||le;m=Math.max(lm,+cp.m||0)}
       if(!e){e=eid()}
+      if(cp&&A.keep)try{A.keep(cp.x)}catch(ke){}
       var y=lsys(),na=sm(y.a,cs[a]),nl=sm(y.l,cs.lt,1);
       if(na&&JSON.stringify(na)!==JSON.stringify(y.a))s(A.sk,JSON.stringify(na));
       if(nl&&JSON.stringify(nl)!==JSON.stringify(y.l))s('sys.lt',JSON.stringify(nl));
@@ -2136,7 +2139,7 @@ var BX=(function(){
     setInterval(tick,5e3);setTimeout(function(){run()},1500)}
   return {init:init,run:run,reset:reset,ui:ui,link:link,_sm:sm}
 })();
-BX.init({a:'vocab',ex:exportText,im:function(t,m){doImport(t,m,1)},sk:SP_KEY,ck:SP_CFG_KEY,idle:function(){return ['home','parent','quizmenu','io','sentmenu','sentres'].indexOf(view)>=0},re:function(){render()}});
+BX.init({a:'vocab',ex:exportText,im:function(t,m){doImport(t,m,1)},keep:function(x){var o=JSON.parse(x);if(o&&o.app==='vocab'&&o.data&&!o.weeks)o=o.data;if(o&&o.shop){D.shop=shMerge(D.shop,o.shop);save()}},sk:SP_KEY,ck:SP_CFG_KEY,idle:function(){return ['home','parent','quizmenu','io','sentmenu','sentres','garden','shop','result'].indexOf(view)>=0},re:function(){render()}});
 })();
 </script>
 </body>
